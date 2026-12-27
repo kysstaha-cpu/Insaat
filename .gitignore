@@ -1,0 +1,10 @@
+node_modules/
+.vite/
+__pycache__/
+*.blend1
+render/_*
+
+# Yalnizca bu bilgisayarda kalir
+cizimler/
+CLAUDE.md
+.claude/

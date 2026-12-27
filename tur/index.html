@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>150 m² cami</title>
+<meta name="claude:search" content="Akşam ışığında bir caminin çevresinde dönen, render kalitesinde görüntü. Sürükleyerek cami 360 derece döndürülür, tekerlek veya iki parmakla yaklaşılır, düğmelerle ön, sağ, arka ve sol cepheye gidilir. Mimari sunum, 360 derece tur, döndürülebilir render.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@400;600&display=swap">
+<style>
+:root { color-scheme: dark; --gece: #1d1220; --isik: #ffe3bd; --cizgi: #ffe3bd47; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; overflow: hidden; background: var(--gece); color: var(--isik); font: 400 16px/1.4 "Reem Kufi", "Segoe UI", system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline: none; }
+canvas.tutuyor { cursor: grabbing; }
+.perde { position: fixed; inset: 0; pointer-events: none; background: linear-gradient(#1d1220b3, #1d122000 130px), linear-gradient(#1d122000 calc(100% - 130px), #1d122099); }
+header, .yakin, .alt { position: fixed; z-index: 1; }
+header { left: max(20px, env(safe-area-inset-left)); top: max(16px, env(safe-area-inset-top)); pointer-events: none; }
+h1 { margin: 0; font-size: clamp(24px, 3.4vw, 36px); font-weight: 600; line-height: 1.1; }
+.yakin { right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; gap: 6px; }
+.alt { left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); display: grid; justify-items: center; gap: 12px; padding: 0 12px; pointer-events: none; }
+#ipucu { margin: 0; text-align: center; text-shadow: 0 1px 6px #1d1220; transition: opacity .6s; }
+#ipucu.gitti { opacity: 0; }
+nav { display: flex; max-width: 100%; border: 1px solid var(--cizgi); border-radius: 24px; background: #1d1220cc; pointer-events: auto; }
+button { min-width: 44px; height: 44px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+nav button { padding: 0 clamp(12px, 3.6vw, 22px); border-radius: 24px; white-space: nowrap; }
+nav button[aria-pressed=true] { background: var(--isik); color: var(--gece); font-weight: 600; }
+.yakin button { display: grid; place-items: center; border: 1px solid var(--cizgi); border-radius: 50%; background: #1d1220cc; }
+@media (hover: hover) { nav button:not([aria-pressed=true]):hover, .yakin button:hover { background: #4a2c42; } }
+button:focus-visible, canvas:focus-visible { outline: 2px solid var(--isik); outline-offset: 2px; }
+canvas:focus-visible { outline-offset: -3px; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (prefers-reduced-motion: reduce) { #ipucu { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="sahne" tabindex="0" role="img" aria-label="Akşam ışığında cami. Sol ve sağ ok tuşlarıyla döner, artı ve eksi ile yaklaşıp uzaklaşır."></canvas>
+<div class="perde"></div>
+<header><h1>150 m² cami</h1></header>
+<div class="yakin">
+  <button id="arti" aria-label="Yaklaş"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="eksi" aria-label="Uzaklaş"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button id="tam" aria-label="Tam ekran" hidden><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+</div>
+<div class="alt">
+  <p id="ipucu" role="status">Görüntüler yükleniyor</p>
+  <nav aria-label="Cepheler">
+    <button data-kare="0">Ön</button>
+    <button data-kare="18">Sağ yan</button>
+    <button data-kare="36">Arka</button>
+    <button data-kare="54">Sol yan</button>
+  </nav>
+</div>
+<script>
+{
+  const KARE = 72, EN = 1920, BOY = 1920;
+  // Karenin asıl kısmı: minarenin ucundan su birikintisine kadar. Üstü gök, altı su; ekrana göre kırpılır.
+  const UST = 470, ALT = 1530, CAMI = 0.62;
+  const EN_YAKIN = 2.6;
+  const $ = (s) => document.querySelector(s);
+  const tuval = $('#sahne'), kalem = tuval.getContext('2d', { alpha: false });
+  const ipucu = $('#ipucu'), dugmeler = [...document.querySelectorAll('nav button')];
+  const sakin = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const mod = (n) => ((n % KARE) + KARE) % KARE;
+  const sinirla = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  const resim = new Array(KARE);   // inen kareler
+  const hazir = new Map();         // çözülmüş kareler: yalnızca bakılan yerin çevresi, bellek dolmasın
+  let inen = 0, hata = 0;
+  let yer = 0, hiz = 0;            // yer: 0 ön, 18 sağ, 36 arka, 54 sol
+  let hedef = null;                // { bas, son, t0, sure }
+  let yakin = 1, kayX = 0, kayY = 0;
+  let cizilecek = true, son = 0, dokundu = false;
+
+  // ---------------------------------------------------------------- yükleme
+  // hafif/ 1200 piksel, hepsi iner. kareler/ 1920 piksel, yalnızca durup yakından bakılan kare iner.
+  const HAFIF = 1200;
+  const ad = (i) => `${String(i).padStart(2, '0')}.webp`;
+  let net = null, netKare = -1, netIstek = -1, durma = 0;
+  // Önce seyrek, sonra aralar: birkaç kare iner inmez dönmeye başlanabilir.
+  const sira = [];
+  for (const adim of [18, 6, 3, 1]) for (let i = 0; i < KARE; i += adim) if (!sira.includes(i)) sira.push(i);
+
+  function indir() {
+    const i = sira.shift();
+    if (i === undefined) return;
+    const im = new Image();
+    im.onload = () => { resim[i] = im; inen++; bitti(); };
+    im.onerror = () => { hata++; bitti(); };
+    im.src = `hafif/${ad(i)}`;
+  }
+  function bitti() {
+    cizilecek = true;
+    if (inen + hata < KARE) {
+      if (!dokundu) ipucu.textContent = `Görüntüler yükleniyor, ${inen} / ${KARE}`;
+    } else if (!inen) {
+      ipucu.textContent = 'Görüntüler açılamadı. Sayfayı yenileyip tekrar dene.';
+    } else {
+      ipucu.textContent = 'Döndürmek için sürükle';
+      if (dokundu) ipucu.classList.add('gitti');
+      else if (!sakin) git(0, 5200, -KARE);   // döndüğü anlaşılsın diye bir kez tam tur atar
+    }
+    indir();
+  }
+  for (let k = 0; k < 6; k++) indir();
+
+  function netlestir() {
+    const i = mod(Math.round(yer));
+    if (netIstek === i || navigator.connection?.saveData) return;
+    if (yerlesim().w * Math.min(devicePixelRatio || 1, 2) < HAFIF * 1.15) return;
+    netIstek = i;
+    const im = new Image();
+    im.src = `kareler/${ad(i)}`;
+    im.decode().then(() => { if (netIstek === i) { net = im; netKare = i; cizilecek = true; } }, () => {});
+  }
+
+  function enYakinKare(i) {
+    for (let d = 0; d <= KARE / 2; d++) {
+      if (resim[mod(i + d)]) return mod(i + d);
+      if (resim[mod(i - d)]) return mod(i - d);
+    }
+    return -1;
+  }
+  function cozumle(i) {
+    if (!self.createImageBitmap) return;
+    const uzak = (k) => Math.min(mod(k - i), mod(i - k));
+    for (const [k, b] of hazir) if (uzak(k) > 8) { b?.close?.(); hazir.delete(k); }
+    for (let d = -6; d <= 6; d++) {
+      const k = mod(i + d);
+      if (!resim[k] || hazir.has(k)) continue;
+      hazir.set(k, null);
+      createImageBitmap(resim[k]).then((b) => (hazir.has(k) ? hazir.set(k, b) : b.close()), () => hazir.delete(k));
+    }
+  }
+
+  // ---------------------------------------------------------------- çizim
+  let G = 0, Y = 0;
+  function olcu() {
+    const oran = Math.min(devicePixelRatio || 1, 2);
+    G = tuval.clientWidth; Y = tuval.clientHeight;
+    tuval.width = Math.round(G * oran); tuval.height = Math.round(Y * oran);
+    kalem.setTransform(oran, 0, 0, oran, 0, 0);
+    cizilecek = true;
+  }
+  const gozcu = new ResizeObserver(olcu);
+  gozcu.observe(tuval);
+
+  // Minarenin tepesinin karede kaçıncı pikselde olduğu (kamera 29 m uzakta, 1,5 m yüksekte dönüyor).
+  function minareUcu(kare) {
+    const a = (kare / KARE) * 2 * Math.PI - Math.PI / 2;
+    return 1250 - (1760 * 8.5) / (29 - 5.25 * Math.cos(a) - 7.25 * Math.sin(a));
+  }
+  // Caminin minareyle birlikte karedeki orta noktası (0 ile 1 arası): dar ekranda minare kenara yapışmasın.
+  const KOSE = [[0, 0], [12, 0], [12, 13], [0, 13], [10.2, 12.7], [12.3, 12.7], [12.3, 14.8], [10.2, 14.8]];
+  function camiOrtasi(kare) {
+    const a = (kare / KARE) * 2 * Math.PI - Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
+    const x = KOSE.map(([p, q]) => (1760 * ((q - 6.5) * c - (p - 6) * s)) / (29 - (p - 6) * c - (q - 6.5) * s));
+    return 0.5 + (Math.min(...x) + Math.max(...x)) / 2 / EN;
+  }
+  function yerlesim() {
+    const taban = Math.min(Y / (ALT - UST), G / (EN * CAMI));
+    const w = EN * taban * yakin, h = BOY * taban * yakin, h1 = BOY * taban;
+    // Yakınlaşmamış haldeki üst kenar: ekran kareden uzunsa altta düğmelerin payı kalır.
+    // Yatay ekranda kare kırpılır: cami ekranın üçte ikisine oturur, ama minarenin ucu hiç kesilmez.
+    const gorunen = Y / taban;
+    const ust = h1 < Y ? Y - h1 - Math.min(84, (Y - h1) * 0.4)
+      : -sinirla(Math.min(minareUcu(Math.round(yer)) - 60, 1370 - 0.67 * gorunen), 0, BOY - gorunen) * taban;
+    const orta = ust + h1 / 2, mx = Math.max(0, (w - G) / 2);
+    const ortala = sinirla((0.5 - camiOrtasi(Math.round(yer))) * w, -mx, mx);
+    kayX = yakin === 1 ? 0 : sinirla(kayX, -mx - ortala, mx - ortala);
+    kayY = yakin === 1 ? 0 : sinirla(kayY, Math.min(0, Y - orta - h / 2), Math.max(0, h / 2 - orta));
+    return { w, h, x: G / 2 - w / 2 + ortala + kayX, y: orta - h / 2 + kayY };
+  }
+
+  function ciz() {
+    const i = mod(Math.round(yer)), k = enYakinKare(i);
+    if (k < 0 || !G) return;
+    cozumle(i);
+    const kaynak = netKare === i ? net : hazir.get(k) || resim[k];
+    const { w, h, x, y } = yerlesim();
+    // Kare ekranı doldurmuyorsa kenarlarda aynalanır, gök ve toprak devam ediyor gibi görünür.
+    for (let sy = -1; sy <= 1; sy++) for (let sx = -1; sx <= 1; sx++) {
+      const x0 = x + sx * w, y0 = y + sy * h;
+      if (x0 >= G || y0 >= Y || x0 + w <= 0 || y0 + h <= 0) continue;
+      kalem.save();
+      kalem.translate(x0 + (sx ? w : 0), y0 + (sy ? h : 0));
+      kalem.scale(sx ? -1 : 1, sy ? -1 : 1);
+      kalem.drawImage(kaynak, 0, 0, w, h);
+      kalem.restore();
+    }
+    const cephe = mod(Math.round(yer / 18) * 18);
+    for (const d of dugmeler) d.setAttribute('aria-pressed', String(+d.dataset.kare === cephe));
+  }
+
+  function dongu(t) {
+    const dt = Math.min(50, t - son); son = t;
+    if (hedef) {
+      hedef.t0 ??= t;
+      const u = Math.min(1, (t - hedef.t0) / hedef.sure);
+      yer = hedef.bas + (hedef.son - hedef.bas) * (0.5 - Math.cos(Math.PI * u) / 2);
+      if (u === 1) { yer = mod(hedef.son); hedef = null; }
+      cizilecek = true;
+    } else if (Math.abs(hiz) > 0.002 && !parmak.size) {
+      yer += hiz * dt; hiz *= Math.exp(-dt / 260); cizilecek = true;
+    }
+    if (cizilecek) { cizilecek = false; durma = t; ciz(); }
+    else if (t - durma > 220 && inen) netlestir();
+    requestAnimationFrame(dongu);
+  }
+
+  function git(kare, sure = 1100, fark = null) {
+    hiz = 0;
+    if (fark === null) { fark = mod(yer - kare); if (fark > KARE / 2) fark -= KARE; }
+    hedef = { bas: kare + fark, son: kare, sure: sakin ? 1 : sure };
+  }
+  function basla() {
+    dokundu = true; hedef = null;
+    if (inen + hata >= KARE) ipucu.classList.add('gitti');
+  }
+  function yaklas(yeni, px = G / 2, py = Y / 2) {
+    yeni = sinirla(yeni, 1, EN_YAKIN);
+    const a = yerlesim(), u = (px - a.x) / a.w, v = (py - a.y) / a.h;
+    yakin = yeni;
+    const b = yerlesim();
+    kayX += px - (b.x + u * b.w); kayY += py - (b.y + v * b.h);
+    yerlesim(); cizilecek = true;
+  }
+
+  // ---------------------------------------------------------------- dokunma ve fare
+  const parmak = new Map();
+  let sonT = 0;
+  const kareBoyu = () => Math.max(5, G / 40);      // bir ekran boyu sürükleme yarım turdan biraz fazla
+  tuval.addEventListener('pointerdown', (e) => {
+    basla(); hiz = 0; sonT = e.timeStamp;
+    tuval.setPointerCapture(e.pointerId);
+    parmak.set(e.pointerId, [e.clientX, e.clientY]);
+    tuval.classList.add('tutuyor');
+  });
+  tuval.addEventListener('pointermove', (e) => {
+    const once = parmak.get(e.pointerId);
+    if (!once) return;
+    const [x0, y0] = once, dx = e.clientX - x0, dy = e.clientY - y0;
+    if (parmak.size === 1) {
+      const d = -dx / kareBoyu(), gecen = Math.max(1, e.timeStamp - sonT);
+      yer += d; hiz = 0.7 * hiz + 0.3 * (d / gecen); sonT = e.timeStamp;
+      if (yakin > 1) kayY += dy;
+    } else {
+      const [oteki] = [...parmak].filter(([k]) => k !== e.pointerId).map(([, v]) => v);
+      const once2 = Math.hypot(x0 - oteki[0], y0 - oteki[1]), simdi = Math.hypot(e.clientX - oteki[0], e.clientY - oteki[1]);
+      kayX += dx / 2; kayY += dy / 2; hiz = 0;
+      yaklas((yakin * simdi) / Math.max(1, once2), (e.clientX + oteki[0]) / 2, (e.clientY + oteki[1]) / 2);
+    }
+    parmak.set(e.pointerId, [e.clientX, e.clientY]);
+    cizilecek = true;
+  });
+  const birak = (e) => {
+    if (!parmak.delete(e.pointerId)) return;
+    if (parmak.size || e.timeStamp - sonT > 90 || sakin) hiz = 0;
+    if (!parmak.size) tuval.classList.remove('tutuyor');
+  };
+  tuval.addEventListener('pointerup', birak);
+  tuval.addEventListener('pointercancel', birak);
+  tuval.addEventListener('wheel', (e) => { e.preventDefault(); basla(); yaklas(yakin * Math.exp(-e.deltaY * 0.0016), e.clientX, e.clientY); }, { passive: false });
+  tuval.addEventListener('dblclick', (e) => yaklas(yakin > 1.05 ? 1 : 2, e.clientX, e.clientY));
+  addEventListener('keydown', (e) => {
+    const is = { ArrowLeft: () => (yer -= 1), ArrowRight: () => (yer += 1), '+': () => yaklas(yakin * 1.25), '-': () => yaklas(yakin / 1.25) }[e.key];
+    if (!is || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault(); basla(); hiz = 0; is(); cizilecek = true;
+  });
+  for (const d of dugmeler) d.addEventListener('click', () => { basla(); git(+d.dataset.kare); });
+  $('#arti').addEventListener('click', () => { basla(); yaklas(yakin * 1.4); });
+  $('#eksi').addEventListener('click', () => { basla(); yaklas(yakin / 1.4); });
+  const tam = $('#tam');
+  tam.hidden = !document.fullscreenEnabled;
+  tam.addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => { tam.hidden = true; }));
+
+  self.turBilgisi = () => ({ inen, hata, kare: mod(Math.round(yer)), yakin: +yakin.toFixed(2), hazir: hazir.size, net: netKare });
+  olcu();
+  requestAnimationFrame(dongu);
+}
+</script>
+</body>
+</html>

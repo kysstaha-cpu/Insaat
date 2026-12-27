@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Model görüntüleyici</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #d9dcdf; font: 14px/1.4 "Segoe UI", sans-serif; color: #1d2226; }
+      canvas { display: block; }
+      #bilgi { position: fixed; left: 12px; top: 12px; max-width: calc(100vw - 24px); max-height: 50vh; overflow: auto; background: #ffffffe6; border-radius: 6px; padding: 10px 12px; }
+      #durum { margin: 0; font-weight: 600; }
+      summary { cursor: pointer; color: #5a646c; }
+      table { border-collapse: collapse; margin-top: 6px; }
+      th, td { text-align: left; padding: 2px 12px 2px 0; font-weight: 400; }
+      th { color: #5a646c; }
+      td { font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <div id="bilgi">
+      <p id="durum">Yükleniyor…</p>
+      <details id="parcalar" hidden>
+        <summary>Parçalar ve ölçüler</summary>
+        <table>
+          <thead><tr><th>Parça</th><th>En × Yükseklik × Derinlik (m)</th><th>Malzeme</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </details>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
